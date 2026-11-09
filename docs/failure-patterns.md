@@ -162,6 +162,19 @@ that pushes nothing, requeues something, and pulls nothing backs off instead of
 looping - a safety net for whatever the next non-converging path turns out to
 be.
 
+### A way out that depends on a device that may not exist
+
+Every unresolvable-stale message told the user to "open the note on the
+device that last changed it and save it again". For the Lean Startup note that
+device was `73be12b5…`, which no longer existed: a reset or reinstalled device
+gets a new local vault id, and the old one is gone for good. The advice was a
+dead end, and the note stayed set aside for two months.
+
+**A recovery path must not depend on a device being alive.** 0.3.30 adds Keep
+this version: it fetches the server's revision by id, refuses if it decrypts
+(readable means mergeable), and otherwise rebases this device's change onto it
+without merging and re-seals the metadata for the revision it will become.
+
 ### Transient failures classified as permanent
 
 A retry that is un-done by the next event turns into episodes. The stale loop
@@ -269,6 +282,19 @@ More bugs than any other single cause.
   desktop holds an edit based on revision 1 while the server is ahead, and it
   never received the newer revision. This is the note that looped. 0.3.27
   fetches it by id and merges, or sets it aside with the exact reason.
+  Measured on 9 November from the server's `stale_revision` history: revision 5
+  was written on 1 September at 07:57:54 (+05:00) by local vault
+  `73be12b5-570f-4be6-acef-85f02dc33167` - neither the laptop (`55020d99…`) nor
+  the phone (`8c6f41a7…`), and no Syncali store on the laptop carries that id.
+  Its metadata envelope is well formed (v1, 16-character nonce, 356-character
+  ciphertext) and does not decrypt on the laptop. No version snapshots were
+  retained. Device fingerprints showed the laptop and phone holding identical
+  text once the laptop took the conflict copy's alias line, so nothing
+  depended on revision 5's content. Why it does not decrypt is not
+  established. One mechanism that produces exactly this symptom: metadata
+  sealed for a different revision than the server assigns is unreadable on
+  every device (the test for 0.3.30's rebase fails that way without the
+  re-seal). Whether that is what happened to revision 5 is untested.
 - An entry at `file:/Users/alitahir/Documents/Development/Claude Code/Understanding-Quran-Words/…/behind/2026-10-19-alhamdulillah.md`,
   uploaded by the desktop on 26 October while Obsidian had that file open for
   preview. Still live on the server; devices with the `file:` rule skip it.
