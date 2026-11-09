@@ -43,6 +43,8 @@ export interface SynchStorageStatus {
 }
 
 export interface SynchFileSizeBlockedFile {
+  /** Which entry, for actions on one file - such as keeping this version. */
+  entryId?: string;
   reason?: "file_too_large" | "prepare_failed" | "stale_unresolved";
   op?: "upsert" | "delete";
   path: string;

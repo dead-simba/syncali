@@ -336,6 +336,12 @@ export class SyncController {
    * the file is unchanged, so there is nothing new to queue. Those include
    * the changes a reconnect deliberately does not retry, so un-park them here.
    */
+  async keepThisDevicesVersion(
+    entryId: string,
+  ): ReturnType<SyncEngine["keepThisDevicesVersion"]> {
+    return await this.syncEngine.keepThisDevicesVersion(entryId);
+  }
+
   async retryFilesNotSyncing(): Promise<void> {
     if (!this.deps.hasActiveRemoteVaultSession() || !this.syncEngine.hasStore()) {
       return;

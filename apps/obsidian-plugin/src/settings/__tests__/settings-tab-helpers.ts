@@ -24,6 +24,7 @@ export function createSettingsTab(
     getPluginVersion: vi.fn(() => "0.0.0-test"),
     listFileSizeBlockedFiles: vi.fn(async () => []),
     retryFilesNotSyncing: vi.fn(async () => {}),
+    keepThisDevicesVersion: vi.fn(async () => ({ kind: "replaced" })),
     listRecentProblems: vi.fn(() => []),
     listDeviceReports: vi.fn(async () => null),
     recentProblemsAsText: vi.fn(() => "No problems recorded."),

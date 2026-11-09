@@ -120,6 +120,7 @@ describe("SyncEngine", () => {
 
     await expect(engine.listFileSizeBlockedFiles()).resolves.toEqual([
       {
+        entryId: "entry-large",
         path: "Folder/large.md",
         op: "upsert",
         // Carried so the UI can say why a file is not syncing: a size limit is
@@ -152,6 +153,8 @@ describe("SyncEngine", () => {
 
     await expect(engine.listFileSizeBlockedFiles()).resolves.toEqual([
       {
+        // Carried so a single file can be acted on: Keep this version.
+        entryId: "entry-stale",
         path: "Notes/The Lean Startup.md",
         op: "upsert",
         reason: "stale_unresolved",
@@ -226,6 +229,7 @@ describe("SyncEngine", () => {
 
     await expect(engine.listFileSizeBlockedFiles()).resolves.toEqual([
       {
+        entryId: "entry-deleted",
         path: "Notes/Old idea.md",
         op: "delete",
         reason: "stale_unresolved",

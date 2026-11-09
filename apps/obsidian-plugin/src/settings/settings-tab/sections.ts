@@ -502,6 +502,7 @@ export function renderRemoteVaultSettings(
         new FilesNotSyncingModal(app, {
           listFiles: async () => await controller.listFileSizeBlockedFiles(),
           retry: async () => await controller.retryFilesNotSyncing(),
+          keepThisVersion: async (entryId) => await controller.keepThisDevicesVersion(entryId),
         }).open();
       }),
     );

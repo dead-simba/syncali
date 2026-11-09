@@ -558,6 +558,7 @@ export class FilesNotSyncingModal extends Modal {
     private readonly deps: {
       listFiles: () => Promise<SynchFileSizeBlockedFile[]>;
       retry: () => Promise<void>;
+      keepThisVersion?: (entryId: string) => Promise<{ kind: string }>;
     },
   ) {
     super(app);
@@ -580,9 +581,39 @@ export class FilesNotSyncingModal extends Modal {
       return;
     }
 
+    let offeredKeep = false;
     for (const file of files) {
       const row = new Setting(list).setName(file.path);
       row.setDesc(describeNotSyncingReason(file));
+      const keep = this.deps.keepThisVersion;
+      const entryId = file.entryId;
+      if (file.reason === "stale_unresolved" && entryId && keep) {
+        offeredKeep = true;
+        // Two clicks: the first says what the second will do. It replaces a
+        // version on the server, which is not something to do by accident.
+        let armed = false;
+        row.addButton((button) =>
+          button.setButtonText(t("notSyncing.keepThisVersion")).onClick(async () => {
+            if (!armed) {
+              armed = true;
+              button.setButtonText(t("notSyncing.keepConfirm")).setWarning();
+              return;
+            }
+            button.setDisabled(true);
+            try {
+              const outcome = await keep(entryId);
+              new Notice(describeKeepOutcome(outcome.kind, file.path), 12_000);
+              this.close();
+            } catch (error) {
+              new Notice(formatErrorNotice(error, "error.autoSync"));
+              button.setDisabled(false);
+            }
+          }),
+        );
+      }
+    }
+    if (offeredKeep) {
+      contentEl.createEl("p", { text: t("notSyncing.keepHint"), cls: "synch-modal-hint" });
     }
 
     new Setting(contentEl).addButton((button) =>
@@ -605,6 +636,23 @@ export class FilesNotSyncingModal extends Modal {
 
   onClose(): void {
     this.contentEl.empty();
+  }
+}
+
+export function describeKeepOutcome(kind: string, path: string): string {
+  switch (kind) {
+    case "replaced":
+      return t("notSyncing.kept", { path });
+    case "server_version_readable":
+      return t("notSyncing.keptReadable", { path });
+    case "not_set_aside":
+      return t("notSyncing.keptNotSetAside", { path });
+    case "not_on_server":
+      return t("notSyncing.keptNotOnServer", { path });
+    case "unsupported":
+      return t("notSyncing.keptUnsupported");
+    default:
+      return t("notSyncing.keptNotConnected");
   }
 }
 

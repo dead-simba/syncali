@@ -44,6 +44,7 @@ export interface SynchSettingsController {
   listFileSizeBlockedFiles(): Promise<SynchFileSizeBlockedFile[]>;
   listDeviceReports(): Promise<DeviceReportsSnapshot | null>;
   retryFilesNotSyncing(): Promise<void>;
+  keepThisDevicesVersion(entryId: string): Promise<{ kind: string }>;
   listRecentProblems(): readonly { at: number; message: string; firstAt?: number; count?: number }[];
   recentProblemsAsText(): string;
   clearRecentProblems(): Promise<void>;

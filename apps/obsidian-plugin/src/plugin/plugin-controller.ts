@@ -625,6 +625,12 @@ export class SynchPluginController implements SynchSettingsController {
    * forced a fresh filesystem event. That is not a workflow anyone should have
    * to discover - a file that is not syncing needs a button, not a trick.
    */
+  async keepThisDevicesVersion(
+    entryId: string,
+  ): ReturnType<SyncController["keepThisDevicesVersion"]> {
+    return await this.syncController.keepThisDevicesVersion(entryId);
+  }
+
   async retryFilesNotSyncing(): Promise<void> {
     await this.syncController.retryFilesNotSyncing();
   }

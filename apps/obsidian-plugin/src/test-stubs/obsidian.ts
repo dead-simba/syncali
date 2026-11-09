@@ -69,6 +69,10 @@ class MockElement {
     return this.createEl("span", options);
   }
 
+  createDiv(options?: { text?: string; cls?: string } | string): MockElement {
+    return this.createEl("div", typeof options === "string" ? { cls: options } : options);
+  }
+
   setText(value: string): void {
     this.text = value;
     if (this.record) {

@@ -157,9 +157,12 @@ export function adviseOnUnresolvedStale(
 
   switch (outcome.reason) {
     case "undecryptable":
+      // The first way keeps both edits; the second is for when the device
+      // that wrote the unreadable version is gone, which re-saving needs.
       return (
         "Open the note on the device that last changed it and save it again, " +
-        "then choose Try these again under Files not syncing in Syncali settings."
+        "then choose Try these again under Files not syncing in Syncali settings. " +
+        "If that device no longer exists, choose Keep this version there instead."
       );
     case "excluded":
       // Trying again with the rules unchanged only fetches the same excluded

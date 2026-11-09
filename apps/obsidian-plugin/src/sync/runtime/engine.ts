@@ -40,7 +40,7 @@ import {
 import { ObsidianVaultConfigSource } from "../vault/obsidian-vault-config-source";
 import { removeVaultPathIfExists, writeVaultBytes } from "../vault/vault-writer";
 import { SyncPullService } from "../engine/pull-service";
-import { SyncPushService } from "../engine/push-service";
+import { SyncPushService, type ReplaceServerVersionOutcome } from "../engine/push-service";
 import { SyncAuthorizedRequestClient } from "../remote/request-client";
 import { SyncBlobClient } from "../remote/blob-client";
 import { SyncPullClient } from "../remote/pull-client";
@@ -392,6 +392,28 @@ export class SyncEngine {
     this.deviceReporter?.stop();
     this.stopHiddenFolderReconcileTimer();
     this.syncAutoLoop.stop();
+  }
+
+  /**
+   * Replace the server's version of a set-aside note with this device's, when
+   * the server's will not decrypt here. See
+   * `SyncPushService.replaceUnreadableServerVersion` for what is checked.
+   */
+  async keepThisDevicesVersion(
+    entryId: string,
+  ): Promise<ReplaceServerVersionOutcome | { kind: "not_connected" }> {
+    const session = this.syncAutoLoop.getLiveSession();
+    if (!session) {
+      return { kind: "not_connected" };
+    }
+    const outcome = await this.syncPushService.replaceUnreadableServerVersion(session, entryId);
+    if (outcome.kind === "replaced") {
+      // It no longer stands for a file that cannot be read here.
+      this.reportedUndecryptableEntries.delete(entryId);
+      this.deps.onFileSizeBlockedFilesChange?.();
+      this.notifyLocalChange();
+    }
+    return outcome;
   }
 
   /** Every device's latest health report, or null where the server has none. */
@@ -798,6 +820,7 @@ export class SyncEngine {
         metadataContextFromMutation(mutation),
       );
       files.push({
+        entryId: mutation.entryId,
         path: metadata.path,
         op: mutation.op,
         reason: mutation.blockedReason ?? "file_too_large",
@@ -991,6 +1014,7 @@ export interface SyncFileSizeBlockedFile {
    * means the server holds a newer version this device could not bring down.
    */
   reason?: "file_too_large" | "prepare_failed" | "stale_unresolved";
+  entryId?: string;
   /** Absent means an upsert, which is all this list held before deletes. */
   op?: "upsert" | "delete";
   path: string;

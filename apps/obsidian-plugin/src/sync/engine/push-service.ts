@@ -3,6 +3,9 @@ import { SyncBlobClient } from "../remote/blob-client";
 import type { ConflictFileWriter } from "../core/conflict-file";
 import {
   createSyncCryptoContext,
+  decryptSyncMetadata,
+  encryptSyncMetadata,
+  SyncDecryptionError,
   type SyncCryptoContext,
 } from "../core/crypto";
 import type { SyncTokenResponse } from "../remote/client";
@@ -32,6 +35,8 @@ import {
 } from "./push-mutation-committer";
 import type { PullConflictEvent } from "./pull-entry-state-applier";
 import type { ApplyEntryStatesByIdResult } from "./pull-service";
+import { metadataContextFromRemoteState } from "./pull-entry-state-internal";
+import { metadataContextFromMutation } from "./push-mutation-shared";
 import {
   type StaleRecoveryEvent,
   type StaleRecoveryOutcome,
@@ -144,6 +149,16 @@ export interface PushPendingMutationsResult {
    */
   retryLater?: { error: unknown };
 }
+
+/** What happened when the user chose to keep this device's version. */
+export type ReplaceServerVersionOutcome =
+  | { kind: "replaced"; serverRevision: number }
+  /** Readable here, so it can be merged: nothing was replaced. */
+  | { kind: "server_version_readable"; serverRevision: number }
+  | { kind: "not_set_aside" }
+  | { kind: "not_on_server" }
+  /** The server predates fetching one entry, so it could not be checked. */
+  | { kind: "unsupported" };
 
 export class SyncPushService {
   /**
@@ -497,6 +512,100 @@ export class SyncPushService {
     return await this.unparkMutations(["prepare_failed", "stale_unresolved"], {
       freshPrepareCount: true,
     });
+  }
+
+  /**
+   * Replace the server's version of a note with this device's, because the
+   * user chose to, when the server's version cannot be read here.
+   *
+   * A change set aside as stale can normally be fixed by re-saving the note
+   * on the device that wrote the newer version, so this device can read it
+   * and merge. When that device no longer exists there is no way back: the
+   * Lean Startup note sat set aside for two months behind a revision written
+   * by a device that had since been reset. This is that way back.
+   *
+   * Everything is checked now rather than remembered from when the change was
+   * parked: the server's current revision is fetched by id, and if it turns
+   * out to be readable, nothing is replaced - a readable version can be
+   * merged, and overwriting it would throw away work this device can see.
+   * Only a version that will not decrypt here is replaced, and only on an
+   * explicit choice.
+   *
+   * The change is rebased onto the server's revision without merging, since
+   * what cannot be read cannot be merged, and its metadata is sealed again
+   * for the revision it will become: metadata is bound to its revision, and
+   * a commit whose seal names the wrong revision is unreadable everywhere.
+   */
+  async replaceUnreadableServerVersion(
+    session: SyncRealtimeSession,
+    entryId: string,
+  ): Promise<ReplaceServerVersionOutcome> {
+    const store = this.deps.getSyncStore();
+    if (!store) {
+      return { kind: "not_set_aside" };
+    }
+    const mutation = await store.getDirtyEntryMutation(entryId);
+    if (
+      !mutation ||
+      mutation.status !== "blocked" ||
+      mutation.blockedReason !== "stale_unresolved"
+    ) {
+      return { kind: "not_set_aside" };
+    }
+    if (!session.features.includes(SYNC_FEATURE_GET_ENTRY_STATES)) {
+      return { kind: "unsupported" };
+    }
+
+    const state = (await session.getEntryStatesById([entryId])).find(
+      (candidate) => candidate.entryId === entryId,
+    );
+    if (!state) {
+      return { kind: "not_on_server" };
+    }
+
+    const remoteVaultKey = this.deps.getRemoteVaultKey();
+    try {
+      await decryptSyncMetadata(
+        remoteVaultKey,
+        state.encryptedMetadata,
+        metadataContextFromRemoteState(state),
+      );
+      return { kind: "server_version_readable", serverRevision: state.revision };
+    } catch (error) {
+      if (!(error instanceof SyncDecryptionError)) {
+        throw error;
+      }
+    }
+
+    const metadata = await decryptSyncMetadata(
+      remoteVaultKey,
+      mutation.encryptedMetadata,
+      metadataContextFromMutation(mutation),
+    );
+    const rebased: PendingMutationRow = {
+      ...mutation,
+      mutationId: crypto.randomUUID(),
+      baseRevision: state.revision,
+      // The base is the server's revision, whose blob and hash this device
+      // cannot know: they are inside the metadata that will not decrypt.
+      baseBlobId: null,
+      baseHash: null,
+      status: "pending",
+      blockedReason: null,
+      createdAt: Date.now(),
+    };
+    rebased.encryptedMetadata = await encryptSyncMetadata(
+      remoteVaultKey,
+      metadata,
+      metadataContextFromMutation(rebased),
+    );
+    await store.replaceDirtyEntry(rebased);
+
+    this.staleRejections.delete(entryId);
+    this.parkedStaleBases.delete(entryId);
+    this.commitFailures.delete(mutation.mutationId);
+    this.prepareFailures.delete(mutation.mutationId);
+    return { kind: "replaced", serverRevision: state.revision };
   }
 
   /**
