@@ -67,6 +67,14 @@ the thing. These were all taken, and all misread:
   after a gap of five weeks, was a failure that could not have started before
   26 October and recurs on every pull: the time is the last occurrence, not
   the first.
+- **Five reproductions against a store that could not fail.** A new Mac mini
+  looped on `ConstraintError: … index 'remotePathKey'`. Five attempts to
+  reproduce it in the engine tests all passed, because those tests ran on an
+  in-memory stand-in with no unique index: it happily held two entries at one
+  path. The same case against the real Dexie store failed at once. **A test
+  double must enforce the invariants of the thing it stands in for**, or a
+  passing test says nothing. The stand-in now enforces both unique path
+  indexes and throws the same error.
 - **A `wrangler tail` with the phone asleep.** Ten minutes, 41 events, none
   from the phone. A capture only sees a device that is running; open Obsidian
   on it for the duration.
@@ -161,6 +169,42 @@ set aside - `Files not syncing` is where that goes. Since 0.3.27, a sync pass
 that pushes nothing, requeues something, and pulls nothing backs off instead of
 looping - a safety net for whatever the next non-converging path turns out to
 be.
+
+### A record written for a file that is not
+
+`applySkippedRemoteStates` recorded an entry this device does not sync under
+the server's path, whatever the planner had decided. With two server entries at
+one path - `V2.2 Ground Floor `, extensionless, so an "other" file - a device
+with other files switched off recorded the first, then failed the unique index
+on the second, rolled the batch back and retried every 30 seconds: 29 failures
+and 236 conflict notices in ten minutes, cursor stuck at 4,903 of 20,741. A
+device that syncs the type never saw it, because the applied path uses the
+planner's conflict-copy name. The skipped path now does too.
+
+Found by reading the device's own rows (a console snippet over its IndexedDB)
+and its device report, which showed the one setting that differed from every
+other device: `other: false`. **When one device fails and the others do not,
+diff their reports before reasoning about the code.**
+
+The batch wrote its collision copies before failing, and the rollback restored
+the store but not the disk, so every retry left four more. **A rollback has to
+undo what was written outside the transaction too**, at least where that is
+safe: the copies hold server content under a new name, and are now removed.
+
+### A copy that keeps nothing
+
+A conflict copy exists to keep something the other version lacks. A device
+that joined with files already in its folder got one for every file that
+differed, about fifty in a minute - and the first one opened was 0 bytes.
+Empty files, identical text, and older versions wholly contained in the
+server's are not conflicts. One rule, `compareVersions`, now decides both
+whether sync makes a copy and what the review screen says about one, so the
+two cannot disagree. Overlapping edits with a known base are merged into the
+note with both passages kept, as Obsidian Sync does. A copy is now only made
+when there is no common base and each side has lines the other lacks.
+
+**Still open:** a device joining with an existing folder should be asked once
+what to do with it, rather than deciding per file.
 
 ### A way out that depends on a device that may not exist
 
@@ -295,6 +339,10 @@ More bugs than any other single cause.
   sealed for a different revision than the server assigns is unreadable on
   every device (the test for 0.3.30's rebase fails that way without the
   re-seal). Whether that is what happened to revision 5 is untested.
+- Entries `9cb68646…`, `a72c4a5a…` (revision 5), `158a6d85…` and `1c8e3e3b…` -
+  four items written between 31 August 23:44 and 1 September 08:00 that do not
+  decrypt on the laptop or on the Mac mini. Unreadable on two devices, so the
+  damage is in what the server holds, not in one device. Skipped and reported.
 - An entry at `file:/Users/alitahir/Documents/Development/Claude Code/Understanding-Quran-Words/…/behind/2026-10-19-alhamdulillah.md`,
   uploaded by the desktop on 26 October while Obsidian had that file open for
   preview. Still live on the server; devices with the `file:` rule skip it.
