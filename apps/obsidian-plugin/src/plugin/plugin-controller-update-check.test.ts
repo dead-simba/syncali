@@ -120,6 +120,40 @@ describe("SynchPluginController community plugin update check", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it("checks the new server when the server address changes, instead of keeping the old verdict", async () => {
+    // A fresh install starts on the upstream service, which requires 0.5.5;
+    // the user's own server accepts this version.
+    const request = vi.fn(async (input: unknown) => {
+      const url = String((input as { url?: string }).url ?? "");
+      if (url.startsWith("https://custom.synch.test/v1/obsidian-plugin/version-check")) {
+        return { status: 200, json: { status: "ok", minVersion: "0.0.9", apiMajor: 1 } };
+      }
+      if (url.includes("/v1/obsidian-plugin/version-check")) {
+        return {
+          status: 200,
+          json: {
+            status: "update_required",
+            minVersion: "0.5.5",
+            apiMajor: 1,
+            message: "Synch plugin update is required.",
+          },
+        };
+      }
+      return { status: 404, json: null };
+    });
+    setRequestUrlMock(request);
+    const controller = new SynchPluginController({
+      plugin: new TestPlugin(),
+      refreshUi: vi.fn(),
+    });
+    await controller.initialize();
+    expect(controller.getServerCompatibilityStatus().state).toBe("update_required");
+
+    await controller.updateApiBaseUrl("https://custom.synch.test");
+
+    expect(controller.getServerCompatibilityStatus().state).toBe("ok");
+  });
+
   it("skips community update checks for self-hosted servers", async () => {
     const request = vi.fn(async (input: unknown) => {
       const url = String((input as { url?: string }).url ?? "");

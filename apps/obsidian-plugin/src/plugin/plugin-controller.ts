@@ -518,6 +518,12 @@ export class SynchPluginController implements SynchSettingsController {
     const changed = await this.settingsStore.updateApiBaseUrl(value);
     if (changed) {
       this.clearCommunityPluginUpdateStatus();
+      // The verdict belonged to the old server. A fresh install starts on the
+      // upstream service, which answers "update required" to every Syncali
+      // version; switching to your own server kept showing that until
+      // Obsidian restarted, and blocked sync from starting meanwhile.
+      this.serverCompatibilityStatus = { state: "idle" };
+      await this.checkServerCompatibility();
       this.refreshUi();
     }
   }
