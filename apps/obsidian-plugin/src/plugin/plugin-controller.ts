@@ -60,6 +60,7 @@ import type { SyncTokenResponse } from "../sync/remote/client";
 import { SyncController } from "../sync/runtime/controller";
 import type { DeviceReportsSnapshot } from "../sync/health/device-reporter";
 import { SyncHealthTracker } from "../sync/health/health-tracker";
+import type { VersionRelation } from "../sync/core/version-compare";
 import { SyncTokenManager } from "../sync/remote/token-manager";
 import type { StoredRemoteVaultKeySecret } from "../remote-vault/device-storage";
 import {
@@ -1008,6 +1009,14 @@ export class SynchPluginController implements SynchSettingsController {
     choice: SynchSyncConflictChoice,
   ): Promise<void> {
     await this.syncConflicts.resolveConflict(conflict, choice);
+  }
+
+  async assessSyncConflict(conflict: SynchSyncConflict): Promise<VersionRelation | null> {
+    return await this.syncConflicts.assessConflict(conflict);
+  }
+
+  async removeRedundantSyncConflicts(): Promise<{ removed: number; kept: number }> {
+    return await this.syncConflicts.removeRedundantConflicts();
   }
 
   async openSyncConflictPair(conflict: SynchSyncConflict): Promise<void> {

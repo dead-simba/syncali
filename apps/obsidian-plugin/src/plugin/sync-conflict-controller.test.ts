@@ -150,3 +150,88 @@ describe("settling a conflict", () => {
     );
   });
 });
+
+describe("what a copy adds", () => {
+  const current = "---\nsurah-number: 111\n---\n\n## Questions\n\nWho was Abu Lahab?\n";
+
+  async function assess(copyText: string) {
+    const { plugin } = createPlugin([file(ORIGINAL), file(COPY)], {
+      [ORIGINAL]: current,
+      [COPY]: copyText,
+    });
+    const controller = new SynchSyncConflictController({ plugin });
+    const [conflict] = controller.listConflicts();
+    return await controller.assessConflict(conflict as never);
+  }
+
+  it("says so when the copy is empty", async () => {
+    // The first copy opened for review on the Mac mini was 0 bytes, and the
+    // screen showed two dates, two sizes and a wall of red.
+    expect(await assess("")).toEqual({ kind: "other_empty" });
+  });
+
+  it("says so when everything in the copy is already in the current file", async () => {
+    expect(await assess("---\nsurah-number: 111\n---\n\n## Questions\n")).toEqual({
+      kind: "other_adds_nothing",
+      currentOnlyLines: 1,
+    });
+  });
+
+  it("counts what each side has that the other lacks", async () => {
+    expect(await assess("---\nsurah-number: 111\n---\n\nA line only the copy has.\n")).toEqual({
+      kind: "both_differ",
+      currentOnlyLines: 2,
+      otherOnlyLines: 1,
+    });
+  });
+
+  it("recognises a copy that is the fuller version", async () => {
+    expect(await assess(`${current}\nAnd one more line.\n`)).toEqual({
+      kind: "other_has_more",
+      otherOnlyLines: 1,
+    });
+  });
+});
+
+describe("removing the copies that add nothing", () => {
+  it("trashes empty, identical and contained copies, and leaves the rest", async () => {
+    const empty = "Islam/Al-Masad.sync-conflict-20261217-115133.md";
+    const same = "Islam/Hud.sync-conflict-20261217-115132.md";
+    const older = "Islam/Yusuf.sync-conflict-20261217-115132.md";
+    const different = "Projects/Socho.sync-conflict-20261217-113637.md";
+    const orphan = "Gone/Deleted.sync-conflict-20261217-113637.md";
+    const { plugin, trashFile, modifyBinary } = createPlugin(
+      [
+        file("Islam/Al-Masad.md"),
+        file(empty),
+        file("Islam/Hud.md"),
+        file(same),
+        file("Islam/Yusuf.md"),
+        file(older),
+        file("Projects/Socho.md"),
+        file(different),
+        file(orphan),
+      ],
+      {
+        "Islam/Al-Masad.md": "surah 111\n",
+        [empty]: "",
+        "Islam/Hud.md": "surah 11\n",
+        [same]: "surah 11\n",
+        "Islam/Yusuf.md": "surah 12\nayahs 111\n",
+        [older]: "surah 12\n",
+        "Projects/Socho.md": "the server's text\n",
+        [different]: "something only this copy says\n",
+        [orphan]: "the only version left\n",
+      },
+    );
+
+    const outcome = await new SynchSyncConflictController({ plugin }).removeRedundantConflicts();
+
+    expect(outcome).toEqual({ removed: 3, kept: 2 });
+    expect(trashFile.mock.calls.map(([trashed]) => (trashed as TFile).path).sort()).toEqual(
+      [empty, same, older].sort(),
+    );
+    // Current files are never touched by this.
+    expect(modifyBinary).not.toHaveBeenCalled();
+  });
+});

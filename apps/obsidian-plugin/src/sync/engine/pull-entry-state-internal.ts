@@ -68,6 +68,8 @@ export type PreparedPendingMerge =
       hash: string;
       encryptedMetadata: string;
       path: string;
+      /** Passages both sides changed, kept twice in the merged note. */
+      keptBoth: number;
     }
   | {
       kind: "remote";

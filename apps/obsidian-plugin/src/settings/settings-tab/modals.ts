@@ -1,6 +1,7 @@
 import { App, Modal, Notice, Setting } from "obsidian";
 
 import { formatErrorNotice, t } from "../../i18n";
+import { addsNothing, type VersionRelation } from "../../sync/core/version-compare";
 import type {
   SynchDeletedFileCursor,
   SynchDeletedFilesPage,
@@ -779,16 +780,18 @@ export class SyncConflictsModal extends Modal {
         choice: SynchSyncConflictChoice,
       ) => Promise<void>;
       openBoth: (conflict: SynchSyncConflict) => Promise<void>;
+      assess: (conflict: SynchSyncConflict) => Promise<VersionRelation | null>;
+      removeRedundant: () => Promise<{ removed: number; kept: number }>;
     },
   ) {
     super(app);
   }
 
-  onOpen(): void {
-    this.renderList();
+  async onOpen(): Promise<void> {
+    await this.renderList();
   }
 
-  private renderList(): void {
+  private async renderList(): Promise<void> {
     const { contentEl } = this;
     contentEl.empty();
     new Setting(contentEl).setName(t("conflicts.header")).setHeading();
@@ -800,67 +803,134 @@ export class SyncConflictsModal extends Modal {
       return;
     }
 
+    // What each copy adds decides everything else on this screen, so it is
+    // worked out before anything is drawn rather than left for the reader.
+    const checking = contentEl.createEl("p", { text: t("conflicts.checking") });
+    const assessed: Array<{ conflict: SynchSyncConflict; relation: VersionRelation | null }> = [];
     for (const conflict of conflicts) {
+      assessed.push({ conflict, relation: await this.assess(conflict) });
+    }
+    checking.remove();
+
+    const redundant = assessed.filter(({ relation }) => relation && addsNothing(relation)).length;
+    if (redundant > 0) {
+      new Setting(contentEl)
+        .setName(
+          t("conflicts.redundantSome", { count: redundant, total: conflicts.length }),
+        )
+        .setDesc(t("conflicts.redundantDesc"))
+        .addButton((button) =>
+          button
+            .setButtonText(t("conflicts.removeRedundant", { count: redundant }))
+            .setCta()
+            .onClick(async () => {
+              button.setDisabled(true);
+              try {
+                const outcome = await this.deps.removeRedundant();
+                new Notice(
+                  t("conflicts.removedRedundant", outcome),
+                  10_000,
+                );
+              } catch (error) {
+                new Notice(formatErrorNotice(error, "error.autoSync"));
+              }
+              await this.renderList();
+            }),
+        );
+    }
+
+    // Copies that need a decision first; the ones that add nothing last.
+    const ordered = [...assessed].sort(
+      (left, right) =>
+        Number(!!left.relation && addsNothing(left.relation)) -
+        Number(!!right.relation && addsNothing(right.relation)),
+    );
+    for (const { conflict, relation } of ordered) {
       const row = new Setting(contentEl)
         .setName(conflict.originalPath)
-        .setDesc(t("conflicts.detected", { when: formatWhen(conflict.detectedAt) }));
+        .setDesc(
+          `${describeConflictVerdict(conflict, relation)} ${t("conflicts.copyMade", {
+            when: formatWhen(conflict.detectedAt),
+          })}.`,
+        );
 
       row.addButton((button) =>
-        button
-          .setButtonText(t("conflicts.compare"))
-          .setCta()
-          .onClick(() => {
-            this.renderComparison(conflict);
-          }),
-      );
-      row.addButton((button) =>
-        button.setButtonText(t("conflicts.openBoth")).onClick(async () => {
-          await this.deps.openBoth(conflict);
-          this.close();
+        button.setButtonText(t("conflicts.review")).onClick(() => {
+          void this.renderComparison(conflict, relation);
         }),
       );
     }
   }
 
-  private renderComparison(conflict: SynchSyncConflict): void {
+  private async assess(conflict: SynchSyncConflict): Promise<VersionRelation | null> {
+    try {
+      return await this.deps.assess(conflict);
+    } catch {
+      return null;
+    }
+  }
+
+  private async renderComparison(
+    conflict: SynchSyncConflict,
+    relation: VersionRelation | null,
+  ): Promise<void> {
     const { contentEl } = this;
     contentEl.empty();
-    new Setting(contentEl).setName(conflict.originalPath).setHeading();
+    new Setting(contentEl).setName(fileNameOf(conflict.originalPath)).setHeading();
 
+    // Named in full, each with what it is: "the copy" on its own left the
+    // reader guessing which file a button was about.
     new Setting(contentEl)
-      .setName(t("conflicts.inVault"))
+      .setName(t("conflicts.currentFile", { path: conflict.originalPath }))
       .setDesc(
-        t("conflicts.fileMeta", {
-          when: formatWhen(conflict.originalModifiedAt),
-          size: formatSize(conflict.originalSizeBytes),
-        }),
+        conflict.originalModifiedAt === 0
+          ? t("conflicts.originalMissing")
+          : t("conflicts.currentFileDesc", { size: formatSize(conflict.originalSizeBytes) }),
       );
     new Setting(contentEl)
-      .setName(t("conflicts.theCopy"))
+      .setName(t("conflicts.copyFile", { path: conflict.conflictPath }))
       .setDesc(
-        t("conflicts.fileMeta", {
-          when: formatWhen(conflict.conflictModifiedAt),
+        t("conflicts.copyFileDesc", {
+          when: formatWhen(conflict.detectedAt),
           size: formatSize(conflict.conflictSizeBytes),
         }),
       );
 
-    const diffHost = contentEl.createDiv();
-    void this.renderDifference(diffHost, conflict);
+    const copyAddsNothing = !!relation && addsNothing(relation);
+    const copyHasMore = relation?.kind === "other_has_more";
+    contentEl.createEl("p", { text: describeConflictVerdict(conflict, relation) });
+    if (relation) {
+      contentEl.createEl("p", {
+        text: copyAddsNothing
+          ? t("conflicts.advice.remove")
+          : copyHasMore
+            ? t("conflicts.advice.useCopy")
+            : t("conflicts.advice.decide"),
+        cls: "synch-modal-hint",
+      });
+    }
+
+    if (relation && relation.kind !== "identical" && relation.kind !== "other_empty") {
+      await this.renderDifference(contentEl.createDiv(), conflict);
+    }
 
     new Setting(contentEl)
-      .addButton((button) =>
-        button
-          .setButtonText(t("conflicts.keepOriginal"))
-          .setCta()
-          .onClick(async () => {
-            await this.settle(conflict, "original");
-          }),
-      )
-      .addButton((button) =>
-        button.setButtonText(t("conflicts.keepCopy")).onClick(async () => {
+      .addButton((button) => {
+        button.setButtonText(t("conflicts.keepCurrent")).onClick(async () => {
+          await this.settle(conflict, "original");
+        });
+        if (!copyHasMore) {
+          button.setCta();
+        }
+      })
+      .addButton((button) => {
+        button.setButtonText(t("conflicts.useCopy")).onClick(async () => {
           await this.settle(conflict, "conflict");
-        }),
-      )
+        });
+        if (copyHasMore) {
+          button.setCta();
+        }
+      })
       .addButton((button) =>
         button.setButtonText(t("conflicts.openBoth")).onClick(async () => {
           await this.deps.openBoth(conflict);
@@ -873,14 +943,6 @@ export class SyncConflictsModal extends Modal {
     host: HTMLElement,
     conflict: SynchSyncConflict,
   ): Promise<void> {
-    if (conflict.originalModifiedAt === 0) {
-      host.createEl("p", {
-        text: t("conflicts.originalMissing"),
-        cls: "synch-modal-hint",
-      });
-      return;
-    }
-
     const comparison = await this.deps.compare(conflict);
     if (!comparison) {
       host.createEl("p", {
@@ -890,12 +952,12 @@ export class SyncConflictsModal extends Modal {
       return;
     }
 
-    if (comparison.originalText === comparison.conflictText) {
-      host.createEl("p", { text: t("conflicts.identical"), cls: "synch-modal-hint" });
-      return;
-    }
-
-    renderDiffPreview(host, comparison.originalText, comparison.conflictText);
+    // Red is what only the copy has - what keeping the current file gives up.
+    // Green is what only the current file has.
+    renderDiffPreview(host, comparison.conflictText, comparison.originalText, {
+      removed: t("conflicts.onlyInCopy"),
+      added: t("conflicts.onlyInCurrent"),
+    });
   }
 
   private async settle(
@@ -909,7 +971,7 @@ export class SyncConflictsModal extends Modal {
           ? t("conflicts.resolvedKeptOriginal", { path: conflict.originalPath })
           : t("conflicts.resolvedKeptCopy", { path: conflict.originalPath }),
       );
-      this.renderList();
+      await this.renderList();
     } catch (error) {
       new Notice(formatErrorNotice(error, "error.autoSync"));
     }
@@ -918,6 +980,41 @@ export class SyncConflictsModal extends Modal {
   onClose(): void {
     this.contentEl.empty();
   }
+}
+
+/** What the copy has that the current file does not, in one sentence. */
+export function describeConflictVerdict(
+  conflict: SynchSyncConflict,
+  relation: VersionRelation | null,
+): string {
+  if (!relation) {
+    return conflict.originalModifiedAt === 0
+      ? t("conflicts.originalMissing")
+      : t("conflicts.verdict.differNotText");
+  }
+
+  const lines = (count: number) => `${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`;
+  switch (relation.kind) {
+    case "identical":
+      return t("conflicts.verdict.identical");
+    case "other_empty":
+      return t("conflicts.verdict.empty");
+    case "other_adds_nothing":
+      return t("conflicts.verdict.addsNothing");
+    case "other_has_more":
+      return t("conflicts.verdict.copyHasMore", { lines: lines(relation.otherOnlyLines) });
+    case "both_differ":
+      return relation.otherOnlyLines === null || relation.currentOnlyLines === null
+        ? t("conflicts.verdict.differNotText")
+        : t("conflicts.verdict.bothDiffer", {
+            copyLines: lines(relation.otherOnlyLines),
+            currentLines: lines(relation.currentOnlyLines),
+          });
+  }
+}
+
+function fileNameOf(path: string): string {
+  return path.split("/").pop() ?? path;
 }
 
 function formatWhen(at: number): string {

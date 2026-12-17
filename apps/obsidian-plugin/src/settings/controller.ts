@@ -1,5 +1,6 @@
 import type { AuthReadiness } from "../auth/manager";
 import type { DeviceReportsSnapshot } from "../sync/health/device-reporter";
+import type { VersionRelation } from "../sync/core/version-compare";
 import type {
   SynchDeletedFileCursor,
   SynchDeletedFilesPage,
@@ -57,6 +58,8 @@ export interface SynchSettingsController {
     choice: SynchSyncConflictChoice,
   ): Promise<void>;
   openSyncConflictPair(conflict: SynchSyncConflict): Promise<void>;
+  assessSyncConflict(conflict: SynchSyncConflict): Promise<VersionRelation | null>;
+  removeRedundantSyncConflicts(): Promise<{ removed: number; kept: number }>;
   isSyncEnabled(): boolean;
   setSyncEnabled(enabled: boolean): Promise<void>;
   getStorageStatus(): SynchStorageStatus | null;

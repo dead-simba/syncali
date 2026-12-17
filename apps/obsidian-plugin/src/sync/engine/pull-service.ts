@@ -41,6 +41,7 @@ export interface SyncPullServiceDeps {
   applyWindowSize?: number;
   onProgress: (progress: SyncProgressCounts) => Promise<void>;
   onConflict?: (event: PullConflictEvent) => void;
+  onMergeKeptBoth?: (event: { path: string; passages: number }) => void;
   onRollbackDetected?: (event: PullRollbackEvent) => void;
   now?: () => number;
 }
@@ -102,6 +103,7 @@ export class SyncPullService {
         await this.deps.onProgress(progress);
       },
       onConflict: this.deps.onConflict,
+      onMergeKeptBoth: this.deps.onMergeKeptBoth,
       onRollbackDetected: this.deps.onRollbackDetected,
       now: this.deps.now,
     });

@@ -305,6 +305,17 @@ export class SyncEngine {
       this.recordHealthProblem("conflict");
       this.deps.notifySyncConflict(event);
     },
+    // Kept in Recent problems, without a notice: the note is fine and syncing,
+    // but a passage in it may now read twice, and there is no conflict copy
+    // to point at it.
+    onMergeKeptBoth: (event) => {
+      this.deps.recordProblem?.(
+        `Merged "${event.path}" with changes from another device. ` +
+          `${event.passages === 1 ? "One passage was" : `${event.passages} passages were`} ` +
+          "changed on both, so both versions are kept in the note, one after the other. " +
+          "Open it and delete the one you do not want.",
+      );
+    },
     onRollbackDetected: (event) => this.deps.notifyRollbackDetected(event),
   });
   private readonly deviceReporter = this.deps.health

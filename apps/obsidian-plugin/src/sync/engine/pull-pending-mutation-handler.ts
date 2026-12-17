@@ -27,6 +27,7 @@ import type {
   PullEntryStateStore,
   PullEntryStateVaultAdapter,
 } from "./pull-entry-state-applier";
+import { addsNothing, compareVersions } from "../core/version-compare";
 import { mergeText3 } from "./text-merge";
 import { isAutoMergeTextPath } from "./text-merge-policy";
 
@@ -88,6 +89,26 @@ export class PullPendingMutationHandler {
     let conflictBytes: Uint8Array | null = null;
     if (pending.op === "upsert" && (await this.deps.vaultAdapter.exists(metadata.path))) {
       conflictBytes = await this.deps.vaultAdapter.readBytes(metadata.path);
+      // A copy is for keeping something the server's version lacks. A file
+      // that is empty, the same, or already wholly inside the server's version
+      // has nothing to keep: a new device whose folder held empty and older
+      // files wrote fifty such copies in a minute, the first of them 0 bytes.
+      // Only where the server's version lands on this same path, so no other
+      // file is left behind untracked.
+      if (
+        remoteBlob &&
+        !plan.state.deleted &&
+        metadata.path === plan.finalPath &&
+        addsNothing(compareVersions(remoteBlob.bytes, conflictBytes))
+      ) {
+        return {
+          plan,
+          pending,
+          event: null,
+          conflictBytes: null,
+          merge: { kind: "remote" },
+        };
+      }
       conflictPath = await getAvailableConflictCopyPath(
         this.deps.vaultAdapter,
         metadata.path,
@@ -158,6 +179,12 @@ export class PullPendingMutationHandler {
     };
     await writeVaultBytes(this.deps.vaultAdapter, prepared.merge.path, prepared.merge.bytes);
     await store.replaceDirtyEntry(rebasedMutation, { requireBaseBlob: true });
+    if (prepared.merge.keptBoth > 0) {
+      this.deps.onMergeKeptBoth?.({
+        path: prepared.merge.path,
+        passages: prepared.merge.keptBoth,
+      });
+    }
     await store.applyLocalState({
       entryId: prepared.pending.entryId,
       path: prepared.merge.path,
@@ -217,7 +244,9 @@ export class PullPendingMutationHandler {
       return null;
     }
 
-    const merged = mergeText3(baseText, localText, remoteText);
+    // Where both changed the same passage, both versions stay in the note
+    // rather than one of them moving to a conflict copy.
+    const merged = mergeText3(baseText, localText, remoteText, { overlaps: "keep_both" });
     if (merged.status !== "clean") {
       return null;
     }
@@ -231,6 +260,7 @@ export class PullPendingMutationHandler {
     const blobId = crypto.randomUUID();
     return {
       kind: "local",
+      keptBoth: merged.keptBoth,
       bytes: mergedBytes,
       blobId,
       hash: mergedHash,

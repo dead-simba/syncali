@@ -65,6 +65,12 @@ export interface PullEntryStateApplierDeps {
   prepareConcurrency?: number;
   onProgress?: (progress: SyncProgressCounts) => Promise<void>;
   onConflict?: (event: PullConflictEvent) => void;
+  /**
+   * A note was merged with another device's edits and, where both had changed
+   * the same passage, both versions were kept in it. No conflict copy is made
+   * for this, so it is the only trace that a passage may now read twice.
+   */
+  onMergeKeptBoth?: (event: { path: string; passages: number }) => void;
   onRollbackDetected?: (event: PullRollbackEvent) => void;
   now?: () => number;
 }
@@ -364,7 +370,14 @@ export class PullEntryStateApplier {
 
       await store.applyRemoteState({
         entryId: plan.state.entryId,
-        path: plan.metadata.path,
+        // The planned path, not the server's. They are the same unless
+        // another entry already holds the server's path, in which case this
+        // one was planned under a conflict-copy name - exactly as it would be
+        // on a device that syncs it. Recording the server's path regardless
+        // claimed a path already taken: the store refuses that, the whole
+        // batch rolled back, and a device that skipped "other" files looped
+        // on one extensionless duplicate every 30 seconds.
+        path: plan.finalPath ?? plan.metadata.path,
         revision: plan.state.revision,
         blobId: plan.state.deleted ? null : plan.state.blobId,
         hash: plan.hash,
@@ -446,6 +459,11 @@ export class PullEntryStateApplier {
     const originalEntries = await this.snapshotManifestEntries(store, prepared.plans);
     const originalDirtyEntries = await this.snapshotDirtyEntries(store, prepared);
     const pendingConflictsByPlan = groupPendingConflictsByPlan(prepared.pendingConflicts);
+    // Collision copies this attempt writes. They hold the server's content
+    // under a fresh name, so if the batch fails they are removed again: the
+    // store rolls back, the batch is retried, and a copy left behind each time
+    // is how a looping device filled a folder with them.
+    const writtenCollisionCopies: string[] = [];
 
     try {
       let filesDeleted = 0;
@@ -492,6 +510,9 @@ export class PullEntryStateApplier {
                 continue;
               }
               await writeVaultBytes(this.deps.vaultAdapter, plan.finalPath, bytes);
+              if (plan.pathConflict?.conflictPath === plan.finalPath) {
+                writtenCollisionCopies.push(plan.finalPath);
+              }
             }
 
             removedTotal += removed;
@@ -536,6 +557,11 @@ export class PullEntryStateApplier {
     } catch (error) {
       await this.restoreManifestEntries(store, originalEntries);
       await this.restoreDirtyEntries(store, originalDirtyEntries);
+      for (const path of writtenCollisionCopies) {
+        // Best effort: a copy that will not delete is clutter, and must not
+        // hide the error that actually stopped the batch.
+        await removeVaultPathIfExists(this.deps.vaultAdapter, path).catch(() => false);
+      }
       throw error;
     }
   }

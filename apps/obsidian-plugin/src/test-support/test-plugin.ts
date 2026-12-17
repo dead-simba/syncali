@@ -208,6 +208,7 @@ class InMemorySyncStore implements SyncStore {
   }
 
   async applyRemoteState(entry: RemoteSyncEntryRow): Promise<void> {
+    assertPathIsFree(this.remoteEntries, entry, "remotePathKey");
     await this.ensureEntry(entry.entryId);
     this.remoteEntries.set(entry.entryId, clone(entry));
   }
@@ -229,6 +230,7 @@ class InMemorySyncStore implements SyncStore {
   }
 
   async applyLocalState(entry: LocalSyncEntryRow): Promise<void> {
+    assertPathIsFree(this.localEntries, entry, "localPathKey");
     await this.ensureEntry(entry.entryId);
     this.localEntries.set(entry.entryId, clone(entry));
   }
@@ -594,6 +596,32 @@ class InMemorySyncStore implements SyncStore {
       throw new Error(
         `Dirty entry ${mutation.entryId} requires cached base blob ${mutation.baseBlobId}.`,
       );
+    }
+  }
+}
+
+/**
+ * The real store indexes live paths as unique (`&remotePathKey`,
+ * `&localPathKey` in dexie/database.ts), and a second entry claiming one fails
+ * the whole transaction with a ConstraintError. This stand-in did not, so no
+ * engine test could see that failure: a new Mac mini looped on it every 30
+ * seconds while five reproductions here passed. Same rule, same error.
+ */
+function assertPathIsFree(
+  rows: Map<string, { entryId: string; path: string | null; deleted: boolean }>,
+  entry: { entryId: string; path: string | null; deleted: boolean },
+  index: "remotePathKey" | "localPathKey",
+): void {
+  if (!entry.path || entry.deleted) {
+    return;
+  }
+  for (const other of rows.values()) {
+    if (other.entryId !== entry.entryId && other.path === entry.path && !other.deleted) {
+      const error = new Error(
+        `Unable to add key to index '${index}': at least one key does not satisfy the uniqueness requirements.`,
+      );
+      error.name = "ConstraintError";
+      throw error;
     }
   }
 }

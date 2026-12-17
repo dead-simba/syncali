@@ -548,6 +548,8 @@ export function renderRemoteVaultSettings(
           resolve: async (conflict, choice) =>
             await controller.resolveSyncConflict(conflict, choice),
           openBoth: async (conflict) => await controller.openSyncConflictPair(conflict),
+          assess: async (conflict) => await controller.assessSyncConflict(conflict),
+          removeRedundant: async () => await controller.removeRedundantSyncConflicts(),
         }).open();
       }),
     );

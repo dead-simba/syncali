@@ -105,6 +105,8 @@ export function renderDiffPreview(
   contentEl: HTMLElement,
   versionText: string,
   currentText: string,
+  /** What the red and green lines are, when "version" and "current" are not it. */
+  labels?: { removed: string; added: string },
 ): void {
   const diffEl = contentEl.createEl("div", {
     cls: "synch-preview-content synch-preview-diff",
@@ -112,11 +114,11 @@ export function renderDiffPreview(
   const legend = diffEl.createEl("div", { cls: "synch-preview-diff-legend" });
   legend.createEl("span", {
     cls: "synch-preview-diff-legend-removed",
-    text: t("version.diffRemoved"),
+    text: labels?.removed ?? t("version.diffRemoved"),
   });
   legend.createEl("span", {
     cls: "synch-preview-diff-legend-added",
-    text: t("version.diffAdded"),
+    text: labels?.added ?? t("version.diffAdded"),
   });
 
   const changes = diffLines(versionText, currentText);

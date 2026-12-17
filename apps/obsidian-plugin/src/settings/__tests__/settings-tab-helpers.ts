@@ -33,6 +33,8 @@ export function createSettingsTab(
     compareSyncConflict: vi.fn(async () => null),
     resolveSyncConflict: vi.fn(async () => {}),
     openSyncConflictPair: vi.fn(async () => {}),
+    assessSyncConflict: vi.fn(async () => null),
+    removeRedundantSyncConflicts: vi.fn(async () => ({ removed: 0, kept: 0 })),
     isSyncEnabled: () => true,
     setSyncEnabled: vi.fn(async () => {}),
     getCommunityPluginUpdateStatus: () => ({

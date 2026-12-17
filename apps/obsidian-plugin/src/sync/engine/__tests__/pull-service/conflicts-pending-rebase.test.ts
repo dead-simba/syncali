@@ -135,7 +135,10 @@ describe("SyncPullService pending upsert rebase conflict resolution", () => {
     await store.close();
   });
 
-  it("creates a conflict copy when markdown 3-way merge has overlapping edits", async () => {
+  it("keeps both versions in the note, not a conflict copy, when both changed the same passage", async () => {
+    // What Obsidian Sync does: one file, nothing lost, at the price of a
+    // passage that reads twice. The merged note is queued to upload so every
+    // device ends up with the same text.
     const plugin = createTestPlugin();
     const store = await createInitializedTestSyncStore(plugin);
     const baseBody = "one\n";
@@ -160,6 +163,7 @@ describe("SyncPullService pending upsert rebase conflict resolution", () => {
     });
 
     const conflicts: PullConflictSummary[] = [];
+    const keptBoth: Array<{ path: string; passages: number }> = [];
     const session = createRealtimeSession({
       pages: [
         {
@@ -208,34 +212,27 @@ describe("SyncPullService pending upsert rebase conflict resolution", () => {
           conflictPath: event.conflictPath,
         });
       },
+      onMergeKeptBoth: (event) => keptBoth.push(event),
       now: conflictTimestamp,
     });
 
-    await expect(service.pullOnce(session)).resolves.toEqual({
+    await expect(service.pullOnce(session)).resolves.toMatchObject({
       cursor: 3,
-      entriesApplied: 1,
-      filesWritten: 1,
-      filesDeleted: 0,
-      conflictsCreated: 1,
+      conflictsCreated: 0,
     });
-    expect(adapter.text("Folder/note.md")).toBe(remoteBody);
-    expect(adapter.text("Folder/note.sync-conflict-20260422-101112.md")).toBe(
-      localBody,
-    );
+    expect(adapter.text("Folder/note.md")).toBe("local\nremote\n");
+    expect([...adapter.files.keys()]).toEqual(["Folder/note.md"]);
     expect(await store.getRemoteStateById("entry-note")).toMatchObject({
       revision: 3,
       blobId: "blob-remote",
       hash: remoteHash,
     });
-    expect(await store.listDirtyEntries()).toEqual([]);
-    expect(conflicts).toEqual([
-      {
-        entryId: "entry-note",
-        reason: "local_pending_mutation",
-        originalPath: "Folder/note.md",
-        conflictPath: "Folder/note.sync-conflict-20260422-101112.md",
-      },
+    // The merged text goes up as this device's next change, on top of revision 3.
+    expect(await store.listDirtyEntries()).toMatchObject([
+      { entryId: "entry-note", op: "upsert", baseRevision: 3 },
     ]);
+    expect(conflicts).toEqual([]);
+    expect(keptBoth).toEqual([{ path: "Folder/note.md", passages: 1 }]);
 
     await store.close();
   });

@@ -26,6 +26,7 @@ interface PullManifestPlannerDeps {
   getRemoteVaultKey: () => Uint8Array;
   vaultAdapter: ConflictFileWriter;
   onConflict?: (event: PullConflictEvent) => void;
+  shouldApplyRemotePath?: (path: string) => boolean;
   onRollbackDetected?: (event: PullRollbackEvent) => void;
   now?: () => number;
 }
@@ -157,6 +158,9 @@ export class PullManifestPlanner {
             state.entryId,
             metadata.path,
             reservedPaths,
+            // A path this device does not sync gets no file, so there is no
+            // copy to announce - only a second name for its record.
+            this.deps.shouldApplyRemotePath?.(metadata.path) !== false,
           );
           finalPath = pathConflict.conflictPath;
         } else {
@@ -283,6 +287,7 @@ export class PullManifestPlanner {
     entryId: string,
     path: string,
     reservedPaths: ReadonlyMap<string, string>,
+    announce: boolean,
   ): Promise<PullConflictEvent> {
     let conflictPath = await getAvailableConflictCopyPath(
       this.deps.vaultAdapter,
@@ -307,7 +312,9 @@ export class PullManifestPlanner {
       originalPath: path,
       conflictPath,
     };
-    this.deps.onConflict?.(event);
+    if (announce) {
+      this.deps.onConflict?.(event);
+    }
     return event;
   }
 }

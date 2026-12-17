@@ -1,6 +1,11 @@
 import { TFile, type Plugin } from "obsidian";
 
 import { parseConflictCopyPath } from "../sync/core/conflict-file";
+import {
+  addsNothing,
+  compareVersions,
+  type VersionRelation,
+} from "../sync/core/version-compare";
 
 /**
  * Finding and settling conflict copies.
@@ -86,6 +91,49 @@ export class SynchSyncConflictController {
       originalText: await this.deps.plugin.app.vault.cachedRead(original),
       conflictText: await this.deps.plugin.app.vault.cachedRead(copy),
     };
+  }
+
+  /**
+   * What the copy has that the current file does not, in one answer.
+   *
+   * This is the question the review screen exists to answer, and it used to
+   * leave it to the reader: two dates that were both "today", two sizes, and
+   * a wall of red lines. Null when the original is gone, so there is nothing
+   * to compare the copy against.
+   */
+  async assessConflict(conflict: SynchSyncConflict): Promise<VersionRelation | null> {
+    const original = this.requireFile(conflict.originalPath);
+    const copy = this.requireFile(conflict.conflictPath);
+    if (!original || !copy) {
+      return null;
+    }
+
+    const vault = this.deps.plugin.app.vault;
+    return compareVersions(
+      new Uint8Array(await vault.readBinary(original)),
+      new Uint8Array(await vault.readBinary(copy)),
+    );
+  }
+
+  /**
+   * Trash every copy that adds nothing to its current file: empty, identical,
+   * or wholly contained in it. Copies that hold anything of their own, and
+   * copies whose original is gone, are left for a person to decide.
+   */
+  async removeRedundantConflicts(): Promise<{ removed: number; kept: number }> {
+    let removed = 0;
+    let kept = 0;
+    for (const conflict of this.listConflicts()) {
+      const relation = await this.assessConflict(conflict);
+      const copy = this.requireFile(conflict.conflictPath);
+      if (relation && addsNothing(relation) && copy) {
+        await this.deps.plugin.app.fileManager.trashFile(copy);
+        removed += 1;
+      } else {
+        kept += 1;
+      }
+    }
+    return { removed, kept };
   }
 
   /**
